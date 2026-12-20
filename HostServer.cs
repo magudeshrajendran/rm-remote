@@ -87,19 +87,66 @@ sealed class HostServer
                 c.Close();
                 continue;
             }
-            new Thread(() =>
+            new Thread(() => RunSession(c)) { IsBackground = true, Name = "RM session" }.Start();
+        }
+    }
+
+    /// <summary>Runs one session on a connected client (direct or relayed). Caller has set busy = 1.</summary>
+    void RunSession(TcpClient c)
+    {
+        try { Session(c); }
+        catch (Exception ex) { Debug.WriteLine(ex); }
+        finally
+        {
+            c.Close();
+            current = null;
+            currentStream = null;
+            Interlocked.Exchange(ref busy, 0);
+            if (running) StatusChanged?.Invoke("Ready for connections");
+        }
+    }
+
+    /// <summary>
+    /// Keeps a connection open to the relay server so viewers can reach this PC through it.
+    /// The relay sends 'K' keep-alives while waiting and 'P' when a viewer is paired.
+    /// </summary>
+    public void StartRelay()
+    {
+        if (!Relay.Enabled) return;
+        new Thread(RelayLoop) { IsBackground = true, Name = "RM relay" }.Start();
+    }
+
+    public volatile bool RelayOnline;
+
+    void RelayLoop()
+    {
+        while (running)
+        {
+            if (Volatile.Read(ref busy) != 0) { Thread.Sleep(1000); continue; }
+            TcpClient c = null;
+            try
             {
-                try { Session(c); }
-                catch (Exception ex) { Debug.WriteLine(ex); }
-                finally
+                c = Relay.ConnectToRelay();
+                var s = c.GetStream();
+                s.Write(Relay.Header('H', Relay.MyId));
+                c.ReceiveTimeout = 90_000;          // relay pings every 30 s; silence means the link died
+                RelayOnline = true;
+                while (true)
                 {
-                    c.Close();
-                    current = null;
-                    currentStream = null;
-                    Interlocked.Exchange(ref busy, 0);
-                    if (running) StatusChanged?.Invoke("Ready for connections");
+                    int b = s.ReadByte();
+                    if (b < 0) throw new EndOfStreamException();
+                    if (b == 'P') break;
                 }
-            }) { IsBackground = true, Name = "RM session" }.Start();
+                RelayOnline = false;
+                if (Interlocked.CompareExchange(ref busy, 1, 0) != 0) { c.Close(); continue; } // a direct session is active
+                RunSession(c);
+            }
+            catch
+            {
+                RelayOnline = false;
+                c?.Close();
+                if (running) Thread.Sleep(5000);
+            }
         }
     }
 

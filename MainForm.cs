@@ -1,3 +1,4 @@
+using System.Net;
 using System.Diagnostics;
 using System.Security.Principal;
 
@@ -91,7 +92,7 @@ sealed class MainForm : Form
         // Start listening once the window exists: status updates use BeginInvoke, which needs a handle.
         Load += (_, _) =>
         {
-            try { host.Start(); }
+            try { host.Start(); host.StartRelay(); }
             catch (Exception ex) { SetStatus("Can't listen on port " + Proto.Port + ": " + ex.Message); }
         };
     }
@@ -99,7 +100,13 @@ sealed class MainForm : Form
     void ShowIds()
     {
         var (ts, lan) = IdCodec.LocalAddresses();
-        if (ts != null)
+        if (Relay.Enabled)
+        {
+            idKind.Text = "Your ID (Relay)";
+            idLabel.Text = IdCodec.Pretty(Relay.MyId.ToString());
+            lanLabel.Text = "";
+        }
+        else if (ts != null)
         {
             idKind.Text = "Your ID (Tailscale)";
             idLabel.Text = IdCodec.Pretty(IdCodec.Encode(ts));
@@ -124,9 +131,12 @@ sealed class MainForm : Form
 
     async void DoConnect()
     {
-        if (!IdCodec.TryDecode(remoteBox.Text, out var ip))
+        uint relayId = 0;
+        bool viaRelay = Relay.Enabled && Relay.IsRelayId(remoteBox.Text, out relayId);
+        IPAddress ip = null;
+        if (!viaRelay && !IdCodec.TryDecode(remoteBox.Text, out ip))
         {
-            MessageBox.Show(this, "That ID doesn't look right. It should be 8 or 10 digits, or an IP address.", "RM Remote");
+            MessageBox.Show(this, Relay.Enabled ? "That ID doesn't look right. It should be 9 digits (relay), 8 or 10 digits, or an IP address." : "That ID doesn't look right. It should be 8 or 10 digits, or an IP address.", "RM Remote");
             return;
         }
         var pw = PasswordPrompt.Ask(this, IdCodec.Pretty(remoteBox.Text.Replace(" ", "")));
@@ -137,7 +147,9 @@ sealed class MainForm : Form
         try
         {
             var label = remoteBox.Text.Trim();
-            var viewer = await Task.Run(() => ViewerForm.Connect(ip, pw, label));
+            var viewer = await Task.Run(() => viaRelay
+                ? ViewerForm.ConnectViaRelay(relayId, pw, label)
+                : ViewerForm.Connect(ip, pw, label));
             viewer.Show();
         }
         catch (Exception ex)

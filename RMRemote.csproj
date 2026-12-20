@@ -14,4 +14,8 @@
     <Version>1.0.0</Version>
     <Product>RM Remote</Product>
   </PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="relay/**" />
+    <None Remove="relay/**" />
+  </ItemGroup>
 </Project>

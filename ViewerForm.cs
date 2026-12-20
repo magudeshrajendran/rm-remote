@@ -33,6 +33,37 @@ sealed class ViewerForm : Form
         {
             if (!c.ConnectAsync(ip, Proto.Port).Wait(TimeSpan.FromSeconds(8)))
                 throw new Exception("Could not reach that PC. Check the ID, that RM Remote is open there, and the firewall.");
+        }
+        catch (AggregateException ae) when (ae.InnerException != null)
+        {
+            c.Close();
+            throw new Exception("Could not connect: " + ae.InnerException.Message);
+        }
+        catch { c.Close(); throw; }
+        return Handshake(c, password, label);
+    }
+
+    /// <summary>Connects through the relay server to the host with this 9-digit relay ID.</summary>
+    public static ViewerForm ConnectViaRelay(uint relayId, string password, string label)
+    {
+        var c = Relay.ConnectToRelay();
+        try
+        {
+            var s = c.GetStream();
+            s.Write(Relay.Header('V', relayId));
+            c.ReceiveTimeout = 10000;
+            int r = s.ReadByte();
+            if (r != 'P') throw new Exception("That PC is not online on the relay (RM Remote closed, already in a session, or wrong ID).");
+        }
+        catch (IOException) { c.Close(); throw new Exception("The relay server closed the connection."); }
+        catch { c.Close(); throw; }
+        return Handshake(c, password, label);
+    }
+
+    static ViewerForm Handshake(TcpClient c, string password, string label)
+    {
+        try
+        {
             c.ReceiveTimeout = 10000;
             var ns = c.GetStream();
             var br = new BinaryReader(ns);
@@ -50,11 +81,6 @@ sealed class ViewerForm : Form
             int w = br.ReadInt32(), h = br.ReadInt32();
             c.ReceiveTimeout = 0;
             return new ViewerForm(c, w, h, label);
-        }
-        catch (AggregateException ae) when (ae.InnerException != null)
-        {
-            c.Close();
-            throw new Exception("Could not connect: " + ae.InnerException.Message);
         }
         catch (EndOfStreamException)
         {
