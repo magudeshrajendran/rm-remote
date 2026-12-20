@@ -88,8 +88,12 @@ sealed class MainForm : Form
 
         ShowIds();
         ShowPassword();
-        try { host.Start(); }
-        catch (Exception ex) { SetStatus("Can't listen on port " + Proto.Port + ": " + ex.Message); }
+        // Start listening once the window exists: status updates use BeginInvoke, which needs a handle.
+        Load += (_, _) =>
+        {
+            try { host.Start(); }
+            catch (Exception ex) { SetStatus("Can't listen on port " + Proto.Port + ": " + ex.Message); }
+        };
     }
 
     void ShowIds()
